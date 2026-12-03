@@ -20,7 +20,7 @@ export default function LoginPage() {
     if (mode === 'signin') {
       const { error } = await supabase.auth.signInWithPassword({ email, password });
       setBusy(false);
-      if (error) return setMsg({ ok: false, text: 'E-posta veya şifre hatalı.' });
+      if (error) return setMsg({ ok: false, text: error.message });
       router.push('/');
     } else {
       const { data, error } = await supabase.auth.signUp({
