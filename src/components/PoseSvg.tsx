@@ -1,6 +1,24 @@
+'use client';
+import { useState } from 'react';
 import type { Pose } from '@/lib/poses';
 
 export default function PoseSvg({ pose, className }: { pose: Pose; className?: string }) {
+  const [imgFailed, setImgFailed] = useState(false);
+
+  if (pose.image && !imgFailed) {
+    return (
+      // eslint-disable-next-line @next/next/no-img-element
+      <img
+        src={pose.image}
+        alt={pose.name}
+        draggable={false}
+        onError={() => setImgFailed(true)}
+        className={className}
+        style={{ width: '100%', height: '100%', objectFit: 'contain', userSelect: 'none', pointerEvents: 'none' }}
+      />
+    );
+  }
+
   return (
     <svg
       viewBox="0 0 200 400"
