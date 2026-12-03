@@ -1,0 +1,17 @@
+# bağımlılıklar
+node_modules
+
+# Next.js çıktıları
+.next
+out
+next-env.d.ts
+
+# gizli anahtarlar (GitHub'a gitmemeli)
+.env
+.env.local
+.env.*.local
+
+# diğer
+.DS_Store
+*.log
+.vercel
