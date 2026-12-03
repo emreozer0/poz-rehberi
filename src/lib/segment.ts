@@ -68,32 +68,36 @@ function getSegmenter(delegate: 'GPU' | 'CPU') {
   return segmenters[delegate]!;
 }
 
-/** Maskeyi çalıştırır. Telefonlarda GPU boş/hatalı sonuç verebildiği için gerekirse CPU ile tekrar dener. */
+/** Telefonlarda GPU hem belleği şişiriyor hem de boş/hatalı sonuç verebiliyor; 256x256 model CPU'da yeterince hızlı.
+ *  Her işlemden sonra model kapatılır, böylece art arda kullanımda bellek dolmaz. */
 async function runMask(src: HTMLCanvasElement) {
-  const attempt = async (delegate: 'GPU' | 'CPU') => {
-    const seg = await getSegmenter(delegate);
-    const result = seg.segment(src);
-    const mask = result.categoryMask;
-    const data = new Uint8Array(mask.getAsUint8Array()); // kopya: close() sonrası geçerli kalsın
-    const w: number = mask.width, h: number = mask.height;
-    try { mask.close?.(); result.close?.(); } catch { /* yoksay */ }
-    let on = 0;
-    for (let i = 0; i < data.length; i++) if (data[i] > 0) on++;
-    return { data, w, h, on };
+  const attempt = async () => {
+    const seg = await getSegmenter('CPU');
+    try {
+      const result = seg.segment(src);
+      const mask = result.categoryMask;
+      const data = new Uint8Array(mask.getAsUint8Array()); // kopya: close() sonrası geçerli kalsın
+      const w: number = mask.width, h: number = mask.height;
+      try { mask.close?.(); result.close?.(); } catch { /* yoksay */ }
+      return { data, w, h };
+    } finally {
+      delete segmenters['CPU'];
+      try { seg.close?.(); } catch { /* yoksay */ }
+    }
   };
-
-  let r: Awaited<ReturnType<typeof attempt>> | null = null;
-  try { r = await attempt('GPU'); if (r.on < r.w * r.h * 0.01) note(`GPU: maske boş (${r.on}/${r.w * r.h})`); } catch (e) { note(`GPU: ${errMsg(e)}`); r = null; }
-  if (!r || r.on < r.w * r.h * 0.01) {
-    try { r = await attempt('CPU'); }
-    catch (e) {
-      note(`CPU: ${errMsg(e)}`);
-      if (e instanceof SegmentError) throw e;
+  try { return await attempt(); }
+  catch (e1) {
+    note(`CPU 1. deneme: ${errMsg(e1)}`);
+    try { return await attempt(); }
+    catch (e2) {
+      note(`CPU 2. deneme: ${errMsg(e2)}`);
+      if (e2 instanceof SegmentError) throw e2;
       throw new SegmentError('RUN', 'Arka plan silme çalışmadı.');
     }
   }
-  return r;
 }
+
+const release = (c: HTMLCanvasElement) => { c.width = 0; c.height = 0; }; // iOS'ta canvas belleğini hemen geri ver
 
 async function toCanvas(file: File, maxSide = 1024): Promise<HTMLCanvasElement> {
   const bmp = await createImageBitmap(file, { imageOrientation: 'from-image' }).catch(() => createImageBitmap(file));
@@ -101,7 +105,9 @@ async function toCanvas(file: File, maxSide = 1024): Promise<HTMLCanvasElement> 
   const c = document.createElement('canvas');
   c.width = Math.max(1, Math.round(bmp.width * k));
   c.height = Math.max(1, Math.round(bmp.height * k));
-  c.getContext('2d')!.drawImage(bmp, 0, 0, c.width, c.height);
+  const ctx = c.getContext('2d');
+  if (!ctx) { bmp.close(); throw new Error('canvas'); }
+  ctx.drawImage(bmp, 0, 0, c.width, c.height);
   bmp.close();
   return c;
 }
@@ -111,14 +117,21 @@ const toBlob = (c: HTMLCanvasElement, type: string, q?: number) =>
 
 /** Fotoğrafı olduğu gibi (küçültüp) döndürür. */
 export async function prepareAsIs(file: File): Promise<Blob> {
-  return toBlob(await toCanvas(file), 'image/jpeg', 0.9);
+  try {
+    const c = await toCanvas(file);
+    try { return await toBlob(c, 'image/jpeg', 0.9); } finally { release(c); }
+  } catch (e) {
+    console.warn('[segment] küçültme başarısız, orijinal dosya kullanılıyor', e);
+    return file.slice(0, file.size, file.type || 'image/jpeg');
+  }
 }
 
 /** Arka planı siler, kişiye göre kırpar, şeffaf PNG döndürür. */
 export async function removeBackground(file: File): Promise<Blob> {
   debugLog.length = 0;
   const src = await toCanvas(file);
-  const { data, w: mw, h: mh } = await runMask(src);
+  let mw = 0, mh = 0, data: Uint8Array;
+  try { ({ data, w: mw, h: mh } = await runMask(src)); } catch (e) { release(src); throw e; }
 
   const mc = document.createElement('canvas');
   mc.width = mw; mc.height = mh;
@@ -137,7 +150,7 @@ export async function removeBackground(file: File): Promise<Blob> {
     }
   }
   mctx.putImageData(img, 0, 0);
-  if (count < mw * mh * 0.01) throw new SegmentError('NOPERSON', 'Fotoğrafta kişi bulunamadı.');
+  if (count < mw * mh * 0.01) { release(src); release(mc); throw new SegmentError('NOPERSON', 'Fotoğrafta kişi bulunamadı.'); }
 
   const out = document.createElement('canvas');
   out.width = src.width; out.height = src.height;
@@ -158,5 +171,7 @@ export async function removeBackground(file: File): Promise<Blob> {
   const fin = document.createElement('canvas');
   fin.width = cw; fin.height = ch;
   fin.getContext('2d')!.drawImage(out, cx, cy, cw, ch, 0, 0, cw, ch);
-  return toBlob(fin, 'image/png');
+  const blob = await toBlob(fin, 'image/png');
+  [src, mc, out, fin].forEach(release);
+  return blob;
 }
