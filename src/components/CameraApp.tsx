@@ -12,6 +12,7 @@ import PosePicker, { isLocked } from './PosePicker';
 import PaywallModal from './PaywallModal';
 import PoseUploader from './PoseUploader';
 import { listCustom, saveCustom, deleteCustom, type StoredPose } from '@/lib/customPoses';
+import { uploadPose, removeCloudPose, syncPoses } from '@/lib/cloudPoses';
 
 type Facing = 'environment' | 'user';
 
@@ -96,18 +97,34 @@ export default function CameraApp() {
     lastDist.current = null;
   };
 
-  // ---------- Kullanıcının yüklediği pozlar ----------
+  // ---------- Kullanıcının yüklediği pozlar (VIP/Pro özelliği) ----------
+  // Sadece VIP'e kısıtlamak için: const canUseMine = !!profile?.is_vip;
+  const canUseMine = isPro;
+
   const toPose = (sp: StoredPose): Pose => ({
     id: sp.id, name: sp.name, category: 'mine', items: [], image: URL.createObjectURL(sp.blob),
   });
 
+  // Yerel pozlar yalnızca VIP/Pro iken yüklenir (silinmez; üyelik biterse sadece gizlenir)
   useEffect(() => {
-    listCustom().then((list) => setCustom(list.map(toPose))).catch(() => {});
+    if (!canUseMine) { setCustom([]); return; }
+    let alive = true;
+    (async () => {
+      const list = await listCustom().catch(() => [] as StoredPose[]);
+      if (alive) setCustom(list.map(toPose));
+      if (user) {
+        // buluttan eksikleri indir, buluta çıkmayanları yükle
+        const added = await syncPoses(user.id).catch(() => [] as StoredPose[]);
+        if (alive && added.length) setCustom((c) => [...added.map(toPose), ...c]);
+      }
+    })();
+    return () => { alive = false; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [canUseMine, user?.id]);
 
   const addCustom = (sp: StoredPose) => {
     saveCustom(sp).catch(() => {});
+    if (user) uploadPose(user.id, sp).catch(() => {});
     const np = toPose(sp);
     setCustom((c) => [np, ...c]);
     setPose(np);
@@ -118,6 +135,7 @@ export default function CameraApp() {
 
   const removeCustom = (id: string) => {
     deleteCustom(id).catch(() => {});
+    if (user) removeCloudPose(id).catch(() => {});
     setCustom((c) => c.filter((p) => p.id !== id));
     if (pose.id === id) setPose(POSES[0]);
   };
@@ -261,11 +279,12 @@ export default function CameraApp() {
 
       {pickerOpen && (
         <PosePicker
-          current={pose} isPro={isPro} customPoses={custom}
+          current={pose} isPro={isPro} canUseMine={canUseMine} customPoses={custom}
+          onNeedUpgrade={() => { setPickerOpen(false); setPaywallOpen(true); }}
           onSelect={selectPose} onDeleteCustom={removeCustom} onClose={() => setPickerOpen(false)}
         />
       )}
-      <PoseUploader onAdd={addCustom} />
+      <PoseUploader onAdd={addCustom} cloud={!!user} />
 
       {flash && <div className="absolute inset-0 bg-white z-50 pointer-events-none" />}
 

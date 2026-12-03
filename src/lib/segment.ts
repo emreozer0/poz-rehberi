@@ -1,33 +1,102 @@
 // Fotoğraftaki kişiyi cihaz üzerinde ayırır (Google MediaPipe, Apache-2.0). Görsel sunucuya gönderilmez.
 const VERSION = '0.10.14';
-const VISION_URL = `https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@${VERSION}/vision_bundle.mjs`;
-const WASM_URL = `https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@${VERSION}/wasm`;
-const MODEL_URL =
-  'https://storage.googleapis.com/mediapipe-models/image_segmenter/selfie_multiclass_256x256/float32/latest/selfie_multiclass_256x256.tflite';
+// Önce kendi sitemizden (public/mediapipe), olmazsa CDN'den yüklenir.
+const VISION_URLS = ['/mediapipe/vision_bundle.mjs', `https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@${VERSION}/vision_bundle.mjs`];
+const WASM_URLS = ['/mediapipe/wasm', `https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@${VERSION}/wasm`];
+const MODEL_URLS = [
+  '/models/selfie_multiclass_256x256.tflite',
+  'https://storage.googleapis.com/mediapipe-models/image_segmenter/selfie_multiclass_256x256/float32/latest/selfie_multiclass_256x256.tflite',
+];
 
-let segmenterPromise: Promise<any> | null = null;
+export const debugLog: string[] = [];
+const note = (m: string) => { debugLog.push(m); console.warn('[segment]', m); };
+const errMsg = (e: unknown) => (e instanceof Error ? `${e.name}: ${e.message}` : String(e)).slice(0, 120);
 
-async function getSegmenter() {
-  if (!segmenterPromise) {
-    segmenterPromise = (async () => {
-      const vision: any = await import(/* webpackIgnore: true */ VISION_URL);
-      const fileset = await vision.FilesetResolver.forVisionTasks(WASM_URL);
-      const make = (delegate: 'GPU' | 'CPU') =>
-        vision.ImageSegmenter.createFromOptions(fileset, {
-          baseOptions: { modelAssetPath: MODEL_URL, delegate },
-          runningMode: 'IMAGE',
-          outputCategoryMask: true,
-          outputConfidenceMasks: false,
-        });
-      try { return await make('GPU'); } catch { return await make('CPU'); }
-    })();
-    segmenterPromise.catch(() => { segmenterPromise = null; });
-  }
-  return segmenterPromise;
+export class SegmentError extends Error {
+  constructor(public code: 'LOAD' | 'NOPERSON' | 'RUN', msg: string) { super(msg); }
 }
 
-async function toCanvas(file: File, maxSide = 1280): Promise<HTMLCanvasElement> {
-  const bmp = await createImageBitmap(file);
+const segmenters: Partial<Record<'GPU' | 'CPU', Promise<any>>> = {};
+let assets: Promise<{ vision: any; fileset: any; model: Uint8Array }> | null = null;
+
+async function loadAssets() {
+  if (!assets) {
+    assets = (async () => {
+      let vision: any = null;
+      for (const u of VISION_URLS) {
+        try { vision = await import(/* webpackIgnore: true */ u); break; } catch (e) { note(`motor ${u}: ${errMsg(e)}`); }
+      }
+      if (!vision) throw new SegmentError('LOAD', 'Arka plan motoru yüklenemedi.');
+
+      let fileset: any = null;
+      for (const u of WASM_URLS) {
+        try { fileset = await vision.FilesetResolver.forVisionTasks(u); break; } catch (e) { note(`wasm ${u}: ${errMsg(e)}`); }
+      }
+      if (!fileset) throw new SegmentError('LOAD', 'Arka plan motoru yüklenemedi.');
+
+      let model: Uint8Array | null = null;
+      for (const u of MODEL_URLS) {
+        try {
+          const r = await fetch(u);
+          if (!r.ok) { note(`model ${u}: HTTP ${r.status}`); continue; }
+          const buf = new Uint8Array(await r.arrayBuffer());
+          if (buf.byteLength > 100_000) { model = buf; break; } // 404 HTML sayfasını model sanma
+          note(`model ${u}: dosya çok küçük (${buf.byteLength} B)`);
+        } catch (e) { note(`model ${u}: ${errMsg(e)}`); }
+      }
+      if (!model) throw new SegmentError('LOAD', 'Model indirilemedi.');
+      return { vision, fileset, model };
+    })();
+    assets.catch(() => { assets = null; });
+  }
+  return assets;
+}
+
+function getSegmenter(delegate: 'GPU' | 'CPU') {
+  if (!segmenters[delegate]) {
+    segmenters[delegate] = (async () => {
+      const { vision, fileset, model } = await loadAssets();
+      return vision.ImageSegmenter.createFromOptions(fileset, {
+        baseOptions: { modelAssetBuffer: model, delegate },
+        runningMode: 'IMAGE',
+        outputCategoryMask: true,
+        outputConfidenceMasks: false,
+      });
+    })();
+    segmenters[delegate]!.catch(() => { delete segmenters[delegate]; });
+  }
+  return segmenters[delegate]!;
+}
+
+/** Maskeyi çalıştırır. Telefonlarda GPU boş/hatalı sonuç verebildiği için gerekirse CPU ile tekrar dener. */
+async function runMask(src: HTMLCanvasElement) {
+  const attempt = async (delegate: 'GPU' | 'CPU') => {
+    const seg = await getSegmenter(delegate);
+    const result = seg.segment(src);
+    const mask = result.categoryMask;
+    const data = new Uint8Array(mask.getAsUint8Array()); // kopya: close() sonrası geçerli kalsın
+    const w: number = mask.width, h: number = mask.height;
+    try { mask.close?.(); result.close?.(); } catch { /* yoksay */ }
+    let on = 0;
+    for (let i = 0; i < data.length; i++) if (data[i] > 0) on++;
+    return { data, w, h, on };
+  };
+
+  let r: Awaited<ReturnType<typeof attempt>> | null = null;
+  try { r = await attempt('GPU'); if (r.on < r.w * r.h * 0.01) note(`GPU: maske boş (${r.on}/${r.w * r.h})`); } catch (e) { note(`GPU: ${errMsg(e)}`); r = null; }
+  if (!r || r.on < r.w * r.h * 0.01) {
+    try { r = await attempt('CPU'); }
+    catch (e) {
+      note(`CPU: ${errMsg(e)}`);
+      if (e instanceof SegmentError) throw e;
+      throw new SegmentError('RUN', 'Arka plan silme çalışmadı.');
+    }
+  }
+  return r;
+}
+
+async function toCanvas(file: File, maxSide = 1024): Promise<HTMLCanvasElement> {
+  const bmp = await createImageBitmap(file, { imageOrientation: 'from-image' }).catch(() => createImageBitmap(file));
   const k = Math.min(1, maxSide / Math.max(bmp.width, bmp.height));
   const c = document.createElement('canvas');
   c.width = Math.max(1, Math.round(bmp.width * k));
@@ -47,13 +116,9 @@ export async function prepareAsIs(file: File): Promise<Blob> {
 
 /** Arka planı siler, kişiye göre kırpar, şeffaf PNG döndürür. */
 export async function removeBackground(file: File): Promise<Blob> {
+  debugLog.length = 0;
   const src = await toCanvas(file);
-  const seg = await getSegmenter();
-  const result = seg.segment(src);
-  const mask = result.categoryMask;
-  const data: Uint8Array = mask.getAsUint8Array();
-  const mw: number = mask.width;
-  const mh: number = mask.height;
+  const { data, w: mw, h: mh } = await runMask(src);
 
   const mc = document.createElement('canvas');
   mc.width = mw; mc.height = mh;
@@ -72,9 +137,7 @@ export async function removeBackground(file: File): Promise<Blob> {
     }
   }
   mctx.putImageData(img, 0, 0);
-  try { mask.close?.(); result.close?.(); } catch { /* yoksay */ }
-
-  if (count < mw * mh * 0.02) throw new Error('Fotoğrafta kişi bulunamadı.');
+  if (count < mw * mh * 0.01) throw new SegmentError('NOPERSON', 'Fotoğrafta kişi bulunamadı.');
 
   const out = document.createElement('canvas');
   out.width = src.width; out.height = src.height;

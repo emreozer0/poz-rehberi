@@ -1,6 +1,6 @@
 'use client';
 import { useState } from 'react';
-import { Lock, X, Plus, Trash2 } from 'lucide-react';
+import { Lock, X, Plus, Trash2, Crown } from 'lucide-react';
 import { CATEGORIES, POSES, FREE_PER_CATEGORY, type CategoryId, type Pose } from '@/lib/poses';
 import { UPLOAD_INPUT_ID } from './PoseUploader';
 import PoseSvg from './PoseSvg';
@@ -14,13 +14,15 @@ export function isLocked(pose: Pose, isPro: boolean) {
 type Props = {
   current: Pose;
   isPro: boolean;
+  canUseMine: boolean;
+  onNeedUpgrade: () => void;
   customPoses: Pose[];
   onSelect: (p: Pose) => void;
   onDeleteCustom: (id: string) => void;
   onClose: () => void;
 };
 
-export default function PosePicker({ current, isPro, customPoses, onSelect, onDeleteCustom, onClose }: Props) {
+export default function PosePicker({ current, isPro, canUseMine, onNeedUpgrade, customPoses, onSelect, onDeleteCustom, onClose }: Props) {
   const [cat, setCat] = useState<CategoryId | 'mine'>(current.category);
   const list = cat === 'mine' ? customPoses : POSES.filter((p) => p.category === cat);
   const tabs: { id: CategoryId | 'mine'; name: string }[] = [...CATEGORIES, { id: 'mine', name: 'Pozlarım' }];
@@ -39,13 +41,20 @@ export default function PosePicker({ current, isPro, customPoses, onSelect, onDe
             onClick={() => setCat(c.id)}
             className={`shrink-0 rounded-full px-4 py-2 text-sm transition ${cat === c.id ? 'bg-white text-black font-medium' : 'glass text-white/80'}`}
           >
-            {c.name}
+            {c.id === 'mine' && !canUseMine && <Lock size={12} className="inline mr-1 -mt-0.5" />}{c.name}
           </button>
         ))}
       </div>
 
       <div className="grid grid-cols-3 gap-3 px-4 pb-4 overflow-y-auto" style={{ maxHeight: '40dvh' }}>
-        {cat === 'mine' && (
+        {cat === 'mine' && !canUseMine && (
+          <div className="col-span-3 rounded-2xl glass p-4 text-sm text-center">
+            <Crown size={22} className="mx-auto mb-2" />
+            <p className="text-white/80">Kendi pozlarını yüklemek ve tüm cihazlarında kullanmak VIP/Pro üyelere özel.</p>
+            <button onClick={onNeedUpgrade} className="mt-3 rounded-2xl bg-white text-black font-semibold px-5 py-2.5">VIP&apos;e geç / kod gir</button>
+          </div>
+        )}
+        {cat === 'mine' && canUseMine && (
           <label
             htmlFor={UPLOAD_INPUT_ID}
             className="rounded-2xl border border-dashed border-white/30 aspect-[1/1.6] flex flex-col items-center justify-center gap-2 text-sm text-white/80 cursor-pointer"
@@ -78,7 +87,7 @@ export default function PosePicker({ current, isPro, customPoses, onSelect, onDe
             </div>
           );
         })}
-        {cat === 'mine' && list.length === 0 && (
+        {cat === 'mine' && canUseMine && list.length === 0 && (
           <p className="col-span-2 text-sm text-white/50 self-center">Pinterest&apos;ten ya da galerinden bir poz fotoğrafı yükle.</p>
         )}
       </div>
