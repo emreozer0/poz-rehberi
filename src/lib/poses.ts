@@ -2,7 +2,9 @@
 // k: 'f' = beyaz dolgu, 's' = beyaz kalın çizgi (uzuv), 'x' = ince koyu detay (kıvrım/yüz), 'h' = koyu dolgu (saç/çanta)
 export type Item = { d: string; k: 'f' | 's' | 'x' | 'h'; w?: number; tf?: string };
 export type CategoryId = 'cafe' | 'beach' | 'street' | 'portrait' | 'full';
-export type Pose = { id: string; name: string; category: CategoryId; items: Item[] };
+// image: şeffaf PNG/WebP yolu (örn. '/poses/sahil-1.png'). Doluysa SVG yerine fotoğraf kesiti gösterilir.
+// image verilirse items boş ([]) bırakılabilir; items doluysa görsel yüklenemezse yedek olarak SVG çizilir.
+export type Pose = { id: string; name: string; category: CategoryId | 'mine'; items: Item[]; image?: string };
 
 export const CATEGORIES: { id: CategoryId; name: string }[] = [
   { id: 'cafe', name: 'Kafe / Oturma' },
@@ -50,6 +52,9 @@ const table = (y: number): Item[] => [det(`M6 ${y} H194`), det(`M6 ${y + 7} H194
 
 // ---- POZLAR ----
 export const POSES: Pose[] = [
+  // ÖRNEK — kendi fotoğraf kesitini eklemek için (public/poses/sahil-3.png dosyasını koy):
+  // { id: 'beach-3', name: 'Korkuluk', category: 'beach', image: '/poses/sahil-3.png', items: [] },
+
   // ===== Kafe / Oturma =====
   {
     id: 'cafe-1', name: 'Kahve Yudumu', category: 'cafe',

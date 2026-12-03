@@ -1,20 +1,29 @@
 'use client';
 import { useState } from 'react';
-import { Lock, X } from 'lucide-react';
+import { Lock, X, Plus, Trash2 } from 'lucide-react';
 import { CATEGORIES, POSES, FREE_PER_CATEGORY, type CategoryId, type Pose } from '@/lib/poses';
+import { UPLOAD_INPUT_ID } from './PoseUploader';
 import PoseSvg from './PoseSvg';
 
 export function isLocked(pose: Pose, isPro: boolean) {
-  if (isPro) return false;
+  if (pose.category === 'mine' || isPro) return false;
   const idx = POSES.filter((p) => p.category === pose.category).findIndex((p) => p.id === pose.id);
   return idx >= FREE_PER_CATEGORY;
 }
 
-type Props = { current: Pose; isPro: boolean; onSelect: (p: Pose) => void; onClose: () => void };
+type Props = {
+  current: Pose;
+  isPro: boolean;
+  customPoses: Pose[];
+  onSelect: (p: Pose) => void;
+  onDeleteCustom: (id: string) => void;
+  onClose: () => void;
+};
 
-export default function PosePicker({ current, isPro, onSelect, onClose }: Props) {
-  const [cat, setCat] = useState<CategoryId>(current.category);
-  const list = POSES.filter((p) => p.category === cat);
+export default function PosePicker({ current, isPro, customPoses, onSelect, onDeleteCustom, onClose }: Props) {
+  const [cat, setCat] = useState<CategoryId | 'mine'>(current.category);
+  const list = cat === 'mine' ? customPoses : POSES.filter((p) => p.category === cat);
+  const tabs: { id: CategoryId | 'mine'; name: string }[] = [...CATEGORIES, { id: 'mine', name: 'Pozlarım' }];
 
   return (
     <div className="fixed inset-x-0 bottom-0 z-40 glass-strong rounded-t-3xl pb-safe" style={{ maxHeight: '62dvh' }}>
@@ -24,7 +33,7 @@ export default function PosePicker({ current, isPro, onSelect, onClose }: Props)
       </div>
 
       <div className="flex gap-2 overflow-x-auto px-4 py-3 [scrollbar-width:none]">
-        {CATEGORIES.map((c) => (
+        {tabs.map((c) => (
           <button
             key={c.id}
             onClick={() => setCat(c.id)}
@@ -36,20 +45,42 @@ export default function PosePicker({ current, isPro, onSelect, onClose }: Props)
       </div>
 
       <div className="grid grid-cols-3 gap-3 px-4 pb-4 overflow-y-auto" style={{ maxHeight: '40dvh' }}>
+        {cat === 'mine' && (
+          <label
+            htmlFor={UPLOAD_INPUT_ID}
+            className="rounded-2xl border border-dashed border-white/30 aspect-[1/1.6] flex flex-col items-center justify-center gap-2 text-sm text-white/80 cursor-pointer"
+          >
+            <Plus size={22} />
+            Poz yükle
+          </label>
+        )}
         {list.map((p) => {
           const locked = isLocked(p, isPro);
           return (
-            <button
-              key={p.id}
-              onClick={() => onSelect(p)}
-              className={`relative rounded-2xl bg-white/5 border p-2 aspect-[1/1.6] ${current.id === p.id ? 'border-white' : 'border-white/10'}`}
-            >
-              <div className={locked ? 'opacity-40' : ''}><PoseSvg pose={p} /></div>
-              {locked && <Lock size={16} className="absolute top-2 right-2" />}
-              <div className="absolute bottom-1.5 inset-x-0 text-[11px] text-white/70 text-center truncate px-1">{p.name}</div>
-            </button>
+            <div key={p.id} className="relative">
+              <button
+                onClick={() => onSelect(p)}
+                className={`relative w-full rounded-2xl bg-white/5 border p-2 aspect-[1/1.6] ${current.id === p.id ? 'border-white' : 'border-white/10'}`}
+              >
+                <div className={`h-full ${locked ? 'opacity-40' : ''}`}><PoseSvg pose={p} /></div>
+                {locked && <Lock size={16} className="absolute top-2 right-2" />}
+                <div className="absolute bottom-1.5 inset-x-0 text-[11px] text-white/70 text-center truncate px-1">{p.name}</div>
+              </button>
+              {p.category === 'mine' && (
+                <button
+                  onClick={() => onDeleteCustom(p.id)}
+                  className="absolute top-1.5 right-1.5 glass rounded-full p-1.5"
+                  aria-label="Pozu sil"
+                >
+                  <Trash2 size={13} />
+                </button>
+              )}
+            </div>
           );
         })}
+        {cat === 'mine' && list.length === 0 && (
+          <p className="col-span-2 text-sm text-white/50 self-center">Pinterest&apos;ten ya da galerinden bir poz fotoğrafı yükle.</p>
+        )}
       </div>
     </div>
   );

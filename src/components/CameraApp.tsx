@@ -10,6 +10,8 @@ import { useProfile } from '@/lib/useProfile';
 import PoseSvg from './PoseSvg';
 import PosePicker, { isLocked } from './PosePicker';
 import PaywallModal from './PaywallModal';
+import PoseUploader from './PoseUploader';
+import { listCustom, saveCustom, deleteCustom, type StoredPose } from '@/lib/customPoses';
 
 type Facing = 'environment' | 'user';
 
@@ -21,6 +23,7 @@ export default function CameraApp() {
   const [camError, setCamError] = useState<string | null>(null);
 
   const [pose, setPose] = useState<Pose>(POSES[0]);
+  const [custom, setCustom] = useState<Pose[]>([]);
   const [opacity, setOpacity] = useState(0.45);
   const [scale, setScale] = useState(1);
   const [pos, setPos] = useState({ x: 0, y: 0 });
@@ -91,6 +94,32 @@ export default function CameraApp() {
   const onPointerUp = (e: React.PointerEvent) => {
     pointers.current.delete(e.pointerId);
     lastDist.current = null;
+  };
+
+  // ---------- Kullanıcının yüklediği pozlar ----------
+  const toPose = (sp: StoredPose): Pose => ({
+    id: sp.id, name: sp.name, category: 'mine', items: [], image: URL.createObjectURL(sp.blob),
+  });
+
+  useEffect(() => {
+    listCustom().then((list) => setCustom(list.map(toPose))).catch(() => {});
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const addCustom = (sp: StoredPose) => {
+    saveCustom(sp).catch(() => {});
+    const np = toPose(sp);
+    setCustom((c) => [np, ...c]);
+    setPose(np);
+    setPos({ x: 0, y: 0 });
+    setScale(1);
+    setPickerOpen(false);
+  };
+
+  const removeCustom = (id: string) => {
+    deleteCustom(id).catch(() => {});
+    setCustom((c) => c.filter((p) => p.id !== id));
+    if (pose.id === id) setPose(POSES[0]);
   };
 
   // ---------- Poz seçimi ----------
@@ -165,7 +194,7 @@ export default function CameraApp() {
         >
           <div
             style={{
-              height: '70dvh', aspectRatio: '1 / 2', opacity,
+              height: '88dvh', aspectRatio: '1 / 2', opacity,
               transform: `translate(${pos.x}px, ${pos.y}px) scale(${scale}) scaleX(${flip ? -1 : 1})`,
               transformOrigin: 'center', pointerEvents: 'none',
             }}
@@ -230,7 +259,13 @@ export default function CameraApp() {
         </div>
       )}
 
-      {pickerOpen && <PosePicker current={pose} isPro={isPro} onSelect={selectPose} onClose={() => setPickerOpen(false)} />}
+      {pickerOpen && (
+        <PosePicker
+          current={pose} isPro={isPro} customPoses={custom}
+          onSelect={selectPose} onDeleteCustom={removeCustom} onClose={() => setPickerOpen(false)}
+        />
+      )}
+      <PoseUploader onAdd={addCustom} />
 
       {flash && <div className="absolute inset-0 bg-white z-50 pointer-events-none" />}
 
